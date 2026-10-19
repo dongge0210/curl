@@ -211,7 +211,7 @@ void ws_close(CURL *curl)
 }
 #endif /* CURL_DISABLE_WEBSOCKETS */
 
-int main(int argc, const char **argv)
+int main(int argc, const char *argv[])
 {
   const char *URL = "";
   CURLcode result;
@@ -219,6 +219,15 @@ int main(int argc, const char **argv)
   const char *entry_name;
   const char *env;
   size_t tmp;
+
+  CURL_MSVC_CRTDBG_INIT();
+
+#ifdef _WIN32
+  if(argc == 2 && !strcmp(argv[1], "--dump-module-paths")) {
+    CURL_DUMP_MODULE_PATHS(curl_mprintf);
+    return 0;
+  }
+#endif
 
   CURL_BINMODE(stdout);
 

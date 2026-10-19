@@ -8,6 +8,7 @@ HTTP set cookie
 cookies
 CURLOPT_REFERER
 curl_easy_reset
+libtest
 </keywords>
 </info>
 # Server-side
@@ -51,15 +52,12 @@ Content-Type: text/html
 http
 </server>
 # tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 verify setting CURLOPT_COOKIEFILE to NULL again
 </name>
 <command>
-http://%HOSTIP:%HTTPPORT/we/want/%TESTNUMBER %LOGDIR/cookies676
+http://%HOSTIP:%HTTPPORT/we/want/%TESTNUMBER %LOGDIR/cookies%TESTNUMBER
 </command>
 <features>
 cookies

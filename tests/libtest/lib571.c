@@ -23,16 +23,6 @@
  ***************************************************************************/
 #include "first.h"
 
-#ifdef HAVE_NETINET_IN_H
-#include <netinet/in.h>
-#endif
-#ifdef HAVE_NETDB_H
-#include <netdb.h>
-#endif
-#ifdef HAVE_ARPA_INET_H
-#include <arpa/inet.h>
-#endif
-
 #define RTP_PKT_CHANNEL(p)   ((int)((unsigned char)((p)[1])))
 
 #define RTP_PKT_LENGTH(p)  ((((int)((unsigned char)((p)[2]))) << 8) | \
@@ -44,7 +34,7 @@ static int rtp_packet_count = 0;
 
 static size_t rtp_write(char *data, size_t size, size_t nmemb, void *stream)
 {
-  static const char *RTP_DATA = "$_1234\n\0Rsdf";
+  static const char RTP_DATA[] = "$_1234\n\0Rsdf";
 
   int channel = RTP_PKT_CHANNEL(data);
   int message_size;

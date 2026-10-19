@@ -48,14 +48,16 @@
  * cidr4_match() returns TRUE if the given IPv4 address is within the
  * specified CIDR address range.
  *
+ * bits is passed as -1 if not provided.
+ *
  * @unittest 1614
  */
 UNITTEST bool cidr4_match(const char *ipv4,    /* 1.2.3.4 address */
                           const char *network, /* 1.2.3.4 address */
-                          unsigned int bits);
+                          int bits);
 UNITTEST bool cidr4_match(const char *ipv4,    /* 1.2.3.4 address */
                           const char *network, /* 1.2.3.4 address */
-                          unsigned int bits)
+                          int bits)
 {
   unsigned int address = 0;
   unsigned int check = 0;
@@ -69,7 +71,7 @@ UNITTEST bool cidr4_match(const char *ipv4,    /* 1.2.3.4 address */
   if(curlx_inet_pton(AF_INET, network, &check) != 1)
     return FALSE;
 
-  if(bits && (bits != 32)) {
+  if((bits > 0) && (bits != 32)) {
     unsigned int mask = 0xffffffff << (32 - bits);
     unsigned int haddr = htonl(address);
     unsigned int hcheck = htonl(check);
@@ -83,22 +85,34 @@ UNITTEST bool cidr4_match(const char *ipv4,    /* 1.2.3.4 address */
       return FALSE;
     return TRUE;
   }
+  else if(!bits && !check)
+    /* 0.0.0.0/0 matches everything */
+    return TRUE;
+
   return address == check;
 }
 
-/* @unittest 1614 */
+/*
+ * cidr6_match() returns TRUE if the given IPv6 address is within the
+ * specified CIDR address range.
+ *
+ * bits is passed as -1 if not provided.
+ *
+ * @unittest 1614
+ */
 UNITTEST bool cidr6_match(const char *ipv6, const char *network,
-                          unsigned int bits);
+                          int bits);
 UNITTEST bool cidr6_match(const char *ipv6, const char *network,
-                          unsigned int bits)
+                          int bits)
 {
 #ifdef USE_IPV6
+  static const char null6[16]= { 0 };
   unsigned int bytes;
   unsigned int rest;
   unsigned char address[16];
   unsigned char check[16];
 
-  if(!bits)
+  if(bits == -1)
     bits = 128;
 
   bytes = bits / 8;
@@ -109,6 +123,9 @@ UNITTEST bool cidr6_match(const char *ipv6, const char *network,
     return FALSE;
   if(curlx_inet_pton(AF_INET6, network, check) != 1)
     return FALSE;
+  if((bytes == 16) && !bits && !memcmp(null6, check, 16))
+    /* ::/0 matches everything */
+    return TRUE;
   if(bytes && memcmp(address, check, bytes))
     return FALSE;
   if(rest && ((address[bytes] ^ check[bytes]) & (0xff << (8 - rest))))
@@ -146,7 +163,7 @@ static bool match_host(const char *token, size_t tokenlen,
   /* A: example.com matches 'example.com'
      B: www.example.com matches 'example.com'
      C: nonexample.com DOES NOT match 'example.com'
-  */
+   */
   if(tokenlen == namelen)
     /* case A, exact match */
     match = curl_strnequal(token, name, namelen);
@@ -163,7 +180,7 @@ static bool match_ip(int type, const char *token, size_t tokenlen,
                      const char *name)
 {
   char *slash;
-  unsigned int bits = 0;
+  int bits = -1; /* negative means not provided */
   char checkip[128];
   if(tokenlen >= sizeof(checkip))
     /* this cannot match */
@@ -180,7 +197,7 @@ static bool match_ip(int type, const char *token, size_t tokenlen,
     if(curlx_str_number(&p, &value, 128) || *p)
       return FALSE;
     /* a too large value is rejected in the cidr function below */
-    bits = (unsigned int)value;
+    bits = (int)value;
     *slash = 0; /* null-terminate there */
   }
   if(type == TYPE_IPV6)
@@ -282,8 +299,6 @@ UNITTEST bool proxy_check_noproxy(const char *name, const char *no_proxy)
 static char *proxy_detect_proxy(struct Curl_easy *data,
                                 const struct Curl_scheme *scheme)
 {
-  char *proxy = NULL;
-
   /* If proxy was not specified, we check for default proxy environment
    * variables, to enable i.e Lynx compliance:
    *
@@ -301,58 +316,63 @@ static char *proxy_detect_proxy(struct Curl_easy *data,
    * For compatibility, the all-uppercase versions of these variables are
    * checked if the lowercase versions do not exist.
    */
-  char proxy_env[20];
-  const char *envp;
-  VERBOSE(envp = proxy_env);
+  const char *env_name = NULL;
+  char *proxy = NULL;
+  char name_buf[20];
 
-  curl_msnprintf(proxy_env, sizeof(proxy_env), "%s_proxy", scheme->name);
+  /* Try scheme specific env var first, unless http(s).
+   * lowercase first, then uppercase. */
+  if((scheme != &Curl_scheme_https) && (scheme != &Curl_scheme_http)) {
+    curl_msnprintf(name_buf, sizeof(name_buf), "%s_proxy", scheme->name);
+    env_name = name_buf;
+    proxy = curl_getenv(env_name);
+    if(!proxy) {
+      Curl_strntoupper(name_buf, name_buf, sizeof(name_buf));
+      proxy = curl_getenv(env_name);
+    }
+  }
 
-  /* read the protocol proxy: */
-  proxy = curl_getenv(proxy_env);
-
-  /*
-   * We do not try the uppercase version of HTTP_PROXY because of
-   * security reasons:
-   *
-   * When curl is used in a webserver application
-   * environment (cgi or php), this environment variable can
-   * be controlled by the web server user by setting the
-   * http header 'Proxy:' to some value.
-   *
-   * This can cause 'internal' http/ftp requests to be
-   * arbitrarily redirected by any external attacker.
-   */
-  if(!proxy && !curl_strequal("http_proxy", proxy_env)) {
-    /* There was no lowercase variable, try the uppercase version: */
-    Curl_strntoupper(proxy_env, proxy_env, sizeof(proxy_env));
-    proxy = curl_getenv(proxy_env);
+  if(!proxy &&
+     ((scheme == &Curl_scheme_https) || (scheme == &Curl_scheme_wss))) {
+    /* Not found, check 'https' env vars, also for 'wss'.
+     * Again, first lowercase then uppercase. */
+    env_name = "https_proxy";
+    proxy = curl_getenv(env_name);
+    if(!proxy) {
+      env_name = "HTTPS_PROXY";
+      proxy = curl_getenv(env_name);
+    }
+  }
+  else if(!proxy &&
+          ((scheme == &Curl_scheme_http) || (scheme == &Curl_scheme_ws))) {
+    /* Not found, check 'http' env vars, also for 'ws'.
+     * We do NOT try the uppercase version 'HTTP_PROXY' because of
+     * security reasons:
+     *
+     * When curl is used in a webserver application
+     * environment (cgi or php), this environment variable can
+     * be controlled by the web server user by setting the
+     * http header 'Proxy:' to some value.
+     *
+     * This can cause 'internal' http/ftp requests to be
+     * arbitrarily redirected by any external attacker.
+     */
+    env_name = "http_proxy";
+    proxy = curl_getenv(env_name);
   }
 
   if(!proxy) {
-#ifndef CURL_DISABLE_WEBSOCKETS
-    /* websocket proxy fallbacks */
-    if(curl_strequal("ws_proxy", proxy_env)) {
-      proxy = curl_getenv("http_proxy");
-    }
-    else if(curl_strequal("wss_proxy", proxy_env)) {
-      proxy = curl_getenv("https_proxy");
-      if(!proxy)
-        proxy = curl_getenv("HTTPS_PROXY");
-    }
+    /* still not found, last resort checks. */
+    env_name = "all_proxy";
+    proxy = curl_getenv(env_name);
     if(!proxy) {
-#endif
-      envp = "all_proxy";
-      proxy = curl_getenv(envp); /* default proxy to use */
-      if(!proxy) {
-        envp = "ALL_PROXY";
-        proxy = curl_getenv(envp);
-      }
-#ifndef CURL_DISABLE_WEBSOCKETS
+      env_name = "ALL_PROXY";
+      proxy = curl_getenv(env_name);
     }
-#endif
   }
+
   if(proxy)
-    infof(data, "Uses proxy env variable %s == '%s'", envp, proxy);
+    infof(data, "Uses proxy env variable %s == '%s'", env_name, proxy);
 
   return proxy;
 }
@@ -448,21 +468,21 @@ static CURLcode parse_proxy(struct Curl_easy *data,
 
   if(proxyuser || proxypasswd) {
     result = Curl_creds_create(proxyuser, proxypasswd, NULL, NULL,
-                               data->set.str[STRING_PROXY_SERVICE_NAME],
+                               CURL_EASY_STR(data, STRING_PROXY_SERVICE_NAME),
                                CREDS_URL, &proxyinfo->creds);
     if(result)
       goto error;
   }
   else if(!for_pre_proxy &&
-          (data->set.str[STRING_PROXYUSERNAME] ||
-           data->set.str[STRING_PROXYPASSWORD] ||
-           data->set.str[STRING_PROXY_SERVICE_NAME])) {
+          (CURL_EASY_STR(data, STRING_PROXYUSERNAME) ||
+           CURL_EASY_STR(data, STRING_PROXYPASSWORD) ||
+           CURL_EASY_STR(data, STRING_PROXY_SERVICE_NAME))) {
     /* No user/passwd in URL, if this is not a pre-proxy, the
      * CURLOPT_PROXY* settings apply. */
-    result = Curl_creds_create(data->set.str[STRING_PROXYUSERNAME],
-                               data->set.str[STRING_PROXYPASSWORD],
+    result = Curl_creds_create(CURL_EASY_STR(data, STRING_PROXYUSERNAME),
+                               CURL_EASY_STR(data, STRING_PROXYPASSWORD),
                                NULL, NULL,
-                               data->set.str[STRING_PROXY_SERVICE_NAME],
+                               CURL_EASY_STR(data, STRING_PROXY_SERVICE_NAME),
                                CREDS_OPTION, &proxyinfo->creds);
   }
   else
@@ -495,7 +515,7 @@ static bool proxy_do_not_proxy(struct Curl_easy *data)
   if(data->state.origin->scheme->flags & PROTOPT_NONETWORK)
     return TRUE;
 
-  no_proxy = data->set.str[STRING_NOPROXY];
+  no_proxy = CURL_EASY_STR(data, STRING_NOPROXY);
   if(!no_proxy) {
     const char *p = "no_proxy";
     env_no_proxy = curl_getenv(p);
@@ -518,6 +538,7 @@ CURLcode Curl_proxy_init_conn(struct Curl_easy *data,
 {
   char *proxy = NULL;
   char *pre_proxy = NULL;
+  const char *str = NULL;
   bool do_env_detect = TRUE;
   CURLcode result = CURLE_OK;
 
@@ -533,9 +554,10 @@ CURLcode Curl_proxy_init_conn(struct Curl_easy *data,
    * Detect what (if any) proxy to use
    *************************************************************/
   /* the empty config strings disable proxy use and env detects */
-  if(data->set.str[STRING_PROXY]) {
-    if(*data->set.str[STRING_PROXY]) {
-      proxy = curlx_strdup(data->set.str[STRING_PROXY]);
+  str = CURL_EASY_STR(data, STRING_PROXY);
+  if(str) {
+    if(*str) {
+      proxy = curlx_strdup(str);
       /* if global proxy is set, this is it */
       if(!proxy) {
         failf(data, "memory shortage");
@@ -547,9 +569,10 @@ CURLcode Curl_proxy_init_conn(struct Curl_easy *data,
       do_env_detect = FALSE;
   }
 
-  if(data->set.str[STRING_PRE_PROXY]) {
-    if(*data->set.str[STRING_PRE_PROXY]) {
-      pre_proxy = curlx_strdup(data->set.str[STRING_PRE_PROXY]);
+  str = CURL_EASY_STR(data, STRING_PRE_PROXY);
+  if(str) {
+    if(*str) {
+      pre_proxy = curlx_strdup(str);
       /* if global socks proxy is set, this is it */
       if(!pre_proxy) {
         failf(data, "memory shortage");
