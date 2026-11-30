@@ -27,10 +27,8 @@
 #include <netinet/in.h>
 #endif
 
-#ifdef HAVE_LINUX_TCP_H
-#include <linux/tcp.h>
-#elif defined(HAVE_NETINET_TCP_H)
-#include <netinet/tcp.h>
+#ifdef HAVE_NETINET_TCP_H
+#include <netinet/tcp.h> /* for TCP_FASTOPEN_CONNECT */
 #endif
 
 #include "urldata.h"
@@ -224,9 +222,7 @@ static CURLcode httpauth(struct Curl_easy *data, bool proxy,
     }
 
     /* switch off bits we cannot support */
-#ifndef USE_NTLM
     auth &= ~CURLAUTH_NTLM; /* no NTLM support */
-#endif
 #ifndef USE_SPNEGO
     auth &= ~CURLAUTH_NEGOTIATE; /* no Negotiate (SPNEGO) auth without GSS-API
                                     or SSPI */
@@ -1231,6 +1227,7 @@ static CURLcode setopt_long_misc(struct Curl_easy *data, CURLoption option,
         if(!data->hsts)
           return CURLE_OUT_OF_MEMORY;
       }
+      data->hsts->flags = (unsigned int)arg;
     }
     else if(!data->share || !data->share->hsts) {
       /* throw away the HSTS cache unless shared */
@@ -1347,8 +1344,11 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
      * This API can remove any entry from the DNS cache, but only entries
      * that are not actually in use right now will be pruned immediately.
      */
-    s->resolve = slist;
-    data->state.resolve = s->resolve;
+    Curl_frzn_strs_safefree(&s->resolve);
+    s->resolve = Curl_frzn_strs_from_slist(slist);
+    data->state.resolve_loaded = FALSE;
+    if(slist && !s->resolve)
+      result = CURLE_OUT_OF_MEMORY;
     break;
 #if !defined(CURL_DISABLE_HTTP) || !defined(CURL_DISABLE_MIME)
   case CURLOPT_HTTPHEADER:
@@ -1356,6 +1356,10 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
      * Set a list with HTTP headers to use (or replace internals with)
      */
     s->headers = slist;
+#ifndef CURL_DISABLE_MIME
+    if(data->set.mimepostp)
+      curl_mime_headers(data->set.mimepostp, NULL, 0);
+#endif
     break;
 #endif
 #ifndef CURL_DISABLE_TELNET
@@ -1373,7 +1377,10 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
     break;
 #endif
   case CURLOPT_CONNECT_TO:
-    s->connect_to = slist;
+    Curl_frzn_strs_safefree(&s->connect_to);
+    s->connect_to = Curl_frzn_strs_from_slist(slist);
+    if(slist && !s->connect_to)
+      result = CURLE_OUT_OF_MEMORY;
     break;
   default:
     return CURLE_UNKNOWN_OPTION;
@@ -1540,11 +1547,12 @@ static CURLcode cookielist(struct Curl_easy *data, const char *ptr)
       result = Curl_cookie_add(data, data->cookies, ptr + 11,
                                NULL, NULL,
                                COOKIE_HTTPHEADER | COOKIE_SECURE |
-                               COOKIE_NOPSL);
+                               COOKIE_NOPSL | COOKIE_LIVE);
     else
       /* Netscape format line */
       result = Curl_cookie_add(data, data->cookies, ptr, NULL,
-                               NULL, COOKIE_SECURE | COOKIE_NOPSL);
+                               NULL, COOKIE_SECURE | COOKIE_NOPSL |
+                               COOKIE_LIVE);
     Curl_share_unlock(data, CURL_LOCK_DATA_COOKIE);
   }
   return result;
@@ -2412,8 +2420,12 @@ static CURLcode setopt_cptr_misc(struct Curl_easy *data, CURLoption option,
     return Curl_setstropt(data, STRING_SASL_AUTHZID, ptr);
 #ifndef CURL_DISABLE_RTSP
   case CURLOPT_RTSP_SESSION_ID:
-    Curl_peer_unlink(&data->state.rtsp_session_origin);
-    return Curl_setstropt(data, STRING_RTSP_SESSION_ID, ptr);
+    result = Curl_setstropt(data, STRING_RTSP_SESSION_ID, ptr);
+    if(!result) {
+      curlx_safefree(data->state.session_id);
+      Curl_peer_unlink(&data->state.rtsp_session_origin);
+    }
+    return result;
   case CURLOPT_RTSP_STREAM_URI:
     return Curl_setstropt(data, STRING_RTSP_STREAM_URI, ptr);
   case CURLOPT_RTSP_TRANSPORT:
@@ -2762,9 +2774,8 @@ static CURLcode setopt_offt(struct Curl_easy *data, CURLoption option,
       return CURLE_BAD_FUNCTION_ARGUMENT;
     s->max_send_speed = offt;
     /* use minimal burst rate of 32k. some protocol batch IO */
-    Curl_rlimit_init(&data->progress.ul.rlimit, offt,
-                     CURLMAX(offt, (32 * 1024)),
-                     Curl_pgrs_now(data));
+    Curl_rlimit_change(&data->progress.ul.rlimit, offt,
+                     CURLMAX(offt, (32 * 1024)));
     break;
   case CURLOPT_MAX_RECV_SPEED_LARGE:
     /*
@@ -2775,9 +2786,8 @@ static CURLcode setopt_offt(struct Curl_easy *data, CURLoption option,
       return CURLE_BAD_FUNCTION_ARGUMENT;
     s->max_recv_speed = offt;
     /* use minimal burst rate of 32k. some protocol batch IO */
-    Curl_rlimit_init(&data->progress.dl.rlimit, offt,
-                     CURLMAX(offt, (32 * 1024)),
-                     Curl_pgrs_now(data));
+    Curl_rlimit_change(&data->progress.dl.rlimit, offt,
+                     CURLMAX(offt, (32 * 1024)));
     break;
   case CURLOPT_RESUME_FROM_LARGE:
     /*

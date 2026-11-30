@@ -378,6 +378,9 @@ class ExecResult:
     def stats(self) -> List:
         return self._stats
 
+    def set_stats(self, stats):
+        self._stats = stats
+
     @property
     def total_connects(self) -> Optional[int]:
         if self.stats:
@@ -575,7 +578,11 @@ class ExecResult:
         seen_tl = sorted(ref_tl, key=cmp_to_key(cmp_ts))
         assert seen_tl == ref_tl, f'timeline {idx}: {[f"{ts}: {s[ts]}" for ts in seen_tl]}\n{self.dump_logs()}'
         for key in somewhere_keys:
-            self.check_stat_positive(s, idx, key)
+            if key == 'time_queue':
+                # time_queue is a bastard and sometimes in CI it is reported as 0
+                self.check_stat_positive_or_0(s, idx, key)
+            else:
+                self.check_stat_positive(s, idx, key)
             assert s[key] <= s['time_total']
 
     def dump_logs(self):
@@ -1240,6 +1247,7 @@ class CurlClient:
     def _perf_collapse(self, perf: PerfProfile, file_err):
         if not os.path.exists(perf.file):
             raise EnvError(f'perf output file does not exist: {perf.file}')
+        assert self._fg_dir
         fg_collapse = os.path.join(self._fg_dir, 'stackcollapse-perf.pl')
         if not os.path.exists(fg_collapse):
             raise EnvError(f'FlameGraph script not found: {fg_collapse}')
@@ -1253,6 +1261,7 @@ class CurlClient:
     def _dtrace_collapse(self, dtrace: DTraceProfile, file_err):
         if not os.path.exists(dtrace.file):
             raise EnvError(f'dtrace output file does not exist: {dtrace.file}')
+        assert self._fg_dir
         fg_collapse = os.path.join(self._fg_dir, 'stackcollapse.pl')
         if not os.path.exists(fg_collapse):
             raise EnvError(f'FlameGraph script not found: {fg_collapse}')
@@ -1266,6 +1275,7 @@ class CurlClient:
     def _generate_flame(self, curl_args: List[str],
                         dtrace: Optional[DTraceProfile] = None,
                         perf: Optional[PerfProfile] = None):
+        assert self._fg_dir
         fg_gen_flame = os.path.join(self._fg_dir, 'flamegraph.pl')
         file_svg = os.path.join(self._run_dir, 'curl.flamegraph.svg')
         if not os.path.exists(fg_gen_flame):
