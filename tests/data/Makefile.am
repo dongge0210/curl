@@ -26,6 +26,10 @@ install:
 test:
 
 # this list is in numerical order
+#
+# Word of advice: pick a random number when you create a new test, to reduce
+# the collision risk. `./scripts/testnum` makes this easy.
+
 TESTCASES = \
   test1 \
   test2 \
@@ -588,6 +592,7 @@ TESTCASES = \
   test587 \
   test588 \
   test589 \
+  test590 \
   test591 \
   test592 \
   test593 \
@@ -1746,6 +1751,8 @@ TESTCASES = \
   test1921 \
   test1922 \
   test1923 \
+  test1924 \
+  test1925 \
   \
   test1933 \
   test1934 \
@@ -1919,7 +1926,7 @@ TESTCASES = \
   test2210 \
   test2211 \
   test2212 \
-  \
+  test2267 \
   test2270 \
   test2271 \
   test2272 \
@@ -1937,6 +1944,7 @@ TESTCASES = \
   test2310 \
   test2311 \
   test2312 \
+  test2313 \
   test2318 \
   test2330 \
   test2349 \
@@ -2009,6 +2017,7 @@ TESTCASES = \
   test2723 \
   test2724 \
   test2785 \
+  test2786 \
   test2805 \
   test2824 \
   test2885 \
