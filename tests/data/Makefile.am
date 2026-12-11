@@ -1591,6 +1591,7 @@ TESTCASES = \
   test1607 \
   test1608 \
   test1609 \
+  test1610 \
   \
   test1613 \
   test1614 \
@@ -1705,6 +1706,8 @@ TESTCASES = \
   test1723 \
   test1724 \
   test1725 \
+  test1726 \
+  test1737 \
   test1740 \
   test1741 \
   test1742 \
@@ -1727,6 +1730,7 @@ TESTCASES = \
   test1862 \
   test1876 \
   test1877 \
+  test1878 \
   test1900 \
   test1901 \
   test1902 \
@@ -1799,8 +1803,10 @@ TESTCASES = \
   test1983 \
   test1984 \
   test1985 \
+  test1988 \
   test1989 \
   test1990 \
+  test1991 \
   test1997 \
   test2000 \
   test2001 \
@@ -1913,6 +1919,7 @@ TESTCASES = \
   \
   test2173 \
   \
+  test2194 \
   test2200 \
   test2201 \
   test2202 \
@@ -1947,6 +1954,7 @@ TESTCASES = \
   test2313 \
   test2318 \
   test2330 \
+  test2343 \
   test2349 \
   test2380 \
   test2397 \
@@ -1970,6 +1978,7 @@ TESTCASES = \
   test2418 \
   test2429 \
   test2453 \
+  test2471 \
   \
   test2500 \
   test2501 \
@@ -2069,6 +2078,7 @@ TESTCASES = \
   test3040 \
   test3041 \
   test3042 \
+  test3059 \
   \
   test3100 \
   test3101 \
@@ -2119,6 +2129,8 @@ TESTCASES = \
   test3232 \
   test3233 \
   test3234 \
+  test3235 \
+  test3240 \
   test3271 \
   test3300 \
   test3301 \
@@ -2128,6 +2140,7 @@ TESTCASES = \
   test3305 \
   test3306 \
   test3307 \
+  test3308 \
   \
   test3400 \
   test3401 \
@@ -2138,6 +2151,10 @@ TESTCASES = \
   test3598 \
   test3611 \
   test3612 \
+  test3709 \
+  test3772 \
+  test3773 \
+  test3774 \
   test3903 \
   test3980 \
   test3990 \
@@ -2151,6 +2168,7 @@ TESTCASES = \
   test4273 \
   test4274 \
   test4644 \
+  test4645 \
   test4656 \
   test4657 \
   test4658 \
@@ -2159,6 +2177,7 @@ TESTCASES = \
   test4782 \
   test4997 \
   test4998 \
+  test4999 \
   test5000 \
   test5001 \
   test5002 \
@@ -2196,7 +2215,8 @@ TESTCASES = \
   test5034 \
   test5035 \
   test5036 \
-  test5037
+  test5037 \
+  test5038
 
 EXTRA_DIST = \
   $(TESTCASES) \

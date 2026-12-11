@@ -54,6 +54,10 @@
 #endif
 
 #ifdef __APPLE__
+#if !defined(__APPLE_USE_RFC_3542) && !defined(__APPLE_USE_RFC_2292)
+/* This enables IPV6_DONTFRAG, useful for QUIC */
+#define __APPLE_USE_RFC_3542
+#endif
 #include <sys/types.h>
 #include <TargetConditionals.h>
 /* Fixup faulty target macro initialization in macOS SDK since 14.4 (as of
@@ -175,7 +179,7 @@
 /* system header files in our config files, avoid this at any cost. */
 /* ================================================================ */
 
-#ifdef HAVE_LIBZ
+#ifdef CURL_HAVE_ZLIB
 #  ifndef ZLIB_CONST
 #  define ZLIB_CONST  /* Use z_const. Supported by 1.2.5.2 and greater. */
 #  endif

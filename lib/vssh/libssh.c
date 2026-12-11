@@ -453,6 +453,14 @@ static int myssh_in_SFTP_READDIR_INIT(struct Curl_easy *data,
   sshc->sftp_dir = sftp_opendir(sshc->sftp_session,
                                 sshp->path);
   if(!sshc->sftp_dir) {
+    CURL_TRC_SSH(data, "error opening path create=%d",
+                 (int)sshc->secondCreateDirs);
+    if(data->set.ftp_create_missing_dirs && /* we should create missing dirs */
+       !sshc->secondCreateDirs) {           /* we have not already tried */
+      sshc->secondCreateDirs = 1;
+      myssh_to(data, sshc, SSH_SFTP_CREATE_DIRS_INIT);
+      return CURLE_OK;
+    }
     failf(data, "Could not open directory for reading: %s",
           ssh_get_error(sshc->ssh_session));
     return myssh_to_SFTP_CLOSE(data, sshc);
@@ -2139,9 +2147,8 @@ static int myssh_in_SFTP_CREATE_DIRS_INIT(struct Curl_easy *data,
     sshc->slash_pos = sshp->path + 1; /* ignore the leading '/' */
     myssh_to(data, sshc, SSH_SFTP_CREATE_DIRS);
   }
-  else {
-    myssh_to(data, sshc, SSH_SFTP_UPLOAD_INIT);
-  }
+  else
+    return myssh_in_SFTP_TRANS_INIT(data, sshc, sshp);
   return SSH_NO_ERROR;
 }
 
@@ -2160,8 +2167,7 @@ static int myssh_in_SFTP_CREATE_DIRS(struct Curl_easy *data,
     myssh_to(data, sshc, SSH_SFTP_CREATE_DIRS_MKDIR);
     return SSH_NO_ERROR;
   }
-  myssh_to(data, sshc, SSH_SFTP_UPLOAD_INIT);
-  return SSH_NO_ERROR;
+  return myssh_in_SFTP_TRANS_INIT(data, sshc, sshp);
 }
 
 static int myssh_in_SFTP_CREATE_DIRS_MKDIR(struct Curl_easy *data,
@@ -3059,7 +3065,6 @@ static CURLcode sftp_send(struct Curl_easy *data,
   struct ssh_conn *sshc = Curl_conn_meta_get(conn, CURL_META_SSH_CONN);
   ssize_t nwrite;
 
-  (void)eos;
   *pnwritten = 0;
 
   if(!sshc)
@@ -3068,6 +3073,9 @@ static CURLcode sftp_send(struct Curl_easy *data,
 #if LIBSSH_VERSION_INT > SSH_VERSION_INT(0, 11, 0)
   switch(sshc->sftp_send_state) {
   case 0:
+    /* libssh's async write API rejects empty writes. */
+    if(eos && !len)
+      return CURLE_OK;
     sftp_file_set_nonblocking(sshc->sftp_file);
     if(sftp_aio_begin_write(sshc->sftp_file, mem, len,
                             &sshc->sftp_send_aio) == SSH_ERROR) {
@@ -3097,6 +3105,7 @@ static CURLcode sftp_send(struct Curl_easy *data,
     return CURLE_SEND_ERROR;
   }
 #else
+  (void)eos;
   /*
    * limit the writes to the maximum specified in Section 3 of
    * https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02

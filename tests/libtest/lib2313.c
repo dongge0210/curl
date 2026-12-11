@@ -171,6 +171,83 @@ static bool t2313_next(struct t2313_ctx *ctx, size_t *off, unsigned char op,
   return TRUE;
 }
 
+/* connect through the socketpair and read the upgrade request */
+static CURLcode t2313_open(struct t2313_ctx *ctx, CURL **curlp)
+{
+  CURLcode result = CURLE_OK;
+  CURL *curl;
+
+  ctx->rcvlen = 0;
+  t2313_bufsize(ctx, 4096);
+
+  easy_init(curl);
+  *curlp = curl;
+  easy_setopt(curl, CURLOPT_URL, "ws://127.0.0.1:1/");
+  easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L);
+  easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, t2313_opensocket);
+  easy_setopt(curl, CURLOPT_OPENSOCKETDATA, ctx);
+  easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, t2313_sockopt);
+  easy_setopt(curl, CURLOPT_CLOSESOCKETFUNCTION, t2313_closesocket);
+  easy_setopt(curl, CURLOPT_PREREQFUNCTION, t2313_prereq);
+  easy_setopt(curl, CURLOPT_PREREQDATA, ctx);
+
+  result = curl_easy_perform(curl);
+  if(!result) {
+    t2313_drain(ctx);
+    ctx->rcvlen = 0;
+  }
+test_cleanup:
+  return result;
+}
+
+/* A standalone PING must get its PONG before recv returns CURLE_AGAIN. */
+static CURLcode t2313_idle_ping(CURL *curl, struct t2313_ctx *ctx, size_t len,
+                                 bool partial)
+{
+  unsigned char frame[127];
+  char buf[16];
+  size_t nread = 0;
+  size_t off = 0;
+  const struct curl_ws_frame *meta = NULL;
+  CURLcode result;
+
+  frame[0] = 0x89;
+  frame[1] = (unsigned char)len;
+  memcpy(frame + 2, t2313_payload, len);
+  if(swrite(ctx->sock[1], frame, len + 2) != (ssize_t)(len + 2))
+    return TEST_ERR_MAJOR_BAD;
+
+#ifdef DEBUGBUILD
+  if(partial && setenv("CURL_WS_CHUNK_EAGAIN", "5", 1))
+    return TEST_ERR_MAJOR_BAD;
+#else
+  (void)partial;
+#endif
+  result = curl_ws_recv(curl, buf, sizeof(buf), &nread, &meta);
+  t2313_drain(ctx);
+#ifdef DEBUGBUILD
+  if(partial) {
+    int reset = unsetenv("CURL_WS_CHUNK_EAGAIN");
+    if(reset || (result != CURLE_AGAIN) || nread || meta ||
+       (ctx->rcvlen != 5))
+      return TEST_ERR_FAILURE;
+    /* No new input is needed to finish an already encoded reply. */
+    result = curl_ws_recv(curl, buf, sizeof(buf), &nread, &meta);
+    t2313_drain(ctx);
+  }
+#endif
+  if((result != CURLE_AGAIN) || nread || meta ||
+     !t2313_next(ctx, &off, 0xa, t2313_payload, len) ||
+     (off != ctx->rcvlen)) {
+    curl_mfprintf(stderr, "standalone PING of %zu bytes: result %d, "
+                  "received %zu, server got %zu\n", len, (int)result,
+                  nread, ctx->rcvlen);
+    return TEST_ERR_FAILURE;
+  }
+  ctx->rcvlen = 0;
+  return CURLE_OK;
+}
+
 #define T2313_GROW_NEVER 0
 #define T2313_GROW_BEFORE_RECV 1 /* curl_ws_recv() sends the frame's rest */
 #define T2313_GROW_AFTER_RECV 2  /* one more call sends all of it */
@@ -192,27 +269,25 @@ static CURLcode t2313_run(size_t len, int grow, const char *more)
   int empty = 0;
   int i;
 
-  ctx.rcvlen = 0;
   if(CURL_SOCKETPAIR(AF_UNIX, SOCK_STREAM, 0, ctx.sock))
     return TEST_ERR_MAJOR_BAD;
-  t2313_bufsize(&ctx, 4096);
-
-  easy_init(curl);
-  easy_setopt(curl, CURLOPT_URL, "ws://127.0.0.1:1/");
-  easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L);
-  easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, t2313_opensocket);
-  easy_setopt(curl, CURLOPT_OPENSOCKETDATA, &ctx);
-  easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, t2313_sockopt);
-  easy_setopt(curl, CURLOPT_CLOSESOCKETFUNCTION, t2313_closesocket);
-  easy_setopt(curl, CURLOPT_PREREQFUNCTION, t2313_prereq);
-  easy_setopt(curl, CURLOPT_PREREQDATA, &ctx);
-
-  result = curl_easy_perform(curl);
+  result = t2313_open(&ctx, &curl);
   if(result)
     goto test_cleanup;
-  t2313_drain(&ctx); /* the upgrade request */
-  ctx.rcvlen = 0;
 
+  /* Allow for kernels charging socket buffer space per write. */
+  t2313_bufsize(&ctx, 1024 * 1024);
+  result = t2313_idle_ping(curl, &ctx, 0, FALSE);
+  if(!result)
+    result = t2313_idle_ping(curl, &ctx, 125, FALSE);
+#ifdef DEBUGBUILD
+  if(!result)
+    result = t2313_idle_ping(curl, &ctx, 4, TRUE);
+#endif
+  if(result)
+    goto test_cleanup;
+
+  t2313_bufsize(&ctx, 4096);
   /* most of the frame stays in the send buffer */
   do {
     result = curl_ws_send(curl, t2313_payload, len, &sent, 0, CURLWS_BINARY);
@@ -266,9 +341,61 @@ static CURLcode t2313_run(size_t len, int grow, const char *more)
     result = TEST_ERR_FAILURE;
   }
 
+#ifdef __linux__
+  /* A failed automatic reply must not look like a retryable receive. */
+  if(!result) {
+    if(shutdown(ctx.sock[1], SHUT_RD) ||
+       (swrite(ctx.sock[1], "\x89\x00", 2) != 2))
+      result = TEST_ERR_MAJOR_BAD;
+    else {
+      result = curl_ws_recv(curl, buf, sizeof(buf), &nread, &meta);
+      result = ((result == CURLE_SEND_ERROR) && !nread && !meta) ?
+        CURLE_OK : TEST_ERR_FAILURE;
+    }
+  }
+#endif
+
 test_cleanup:
   if(result)
     curl_mfprintf(stderr, "frame of %zu bytes failed: %d\n", len,
+                  (int)result);
+  curl_easy_cleanup(curl);
+  sclose(ctx.sock[0]);
+  sclose(ctx.sock[1]);
+  return result;
+}
+
+/* a new CURLWS_OFFSET frame given more than its size is refused before
+   anything is sent, and the next frame still goes out */
+static CURLcode t2313_offset(void)
+{
+  struct t2313_ctx ctx;
+  CURL *curl = NULL;
+  CURLcode result;
+  size_t sent = 0;
+  size_t off = 0;
+  int i;
+
+  if(CURL_SOCKETPAIR(AF_UNIX, SOCK_STREAM, 0, ctx.sock))
+    return TEST_ERR_MAJOR_BAD;
+  result = t2313_open(&ctx, &curl);
+  if(!result) {
+    result = curl_ws_send(curl, "hello world", 11, &sent, 5,
+                          CURLWS_BINARY | CURLWS_OFFSET);
+    if((result == CURLE_BAD_FUNCTION_ARGUMENT) && !sent)
+      result = t2313_send(curl, &ctx, "next", 4);
+    else
+      result = TEST_ERR_FAILURE;
+  }
+  for(i = 0; !result && (ctx.rcvlen < 10) && (i < 100); i++) {
+    curlx_wait_ms(10);
+    t2313_drain(&ctx);
+  }
+  if(!result && (!t2313_next(&ctx, &off, 0x2, "next", 4) ||
+                 (off != ctx.rcvlen)))
+    result = TEST_ERR_FAILURE;
+  if(result)
+    curl_mfprintf(stderr, "oversized offset frame failed: %d\n",
                   (int)result);
   curl_easy_cleanup(curl);
   sclose(ctx.sock[0]);
@@ -295,6 +422,8 @@ static CURLcode test_lib2313(const char *URL)
   /* the same for an empty frame */
   if(!result)
     result = t2313_run(0, T2313_GROW_BEFORE_RECV, NULL);
+  if(!result)
+    result = t2313_offset();
 
   curl_global_cleanup();
   return result;

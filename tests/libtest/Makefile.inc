@@ -301,8 +301,10 @@ TESTS_C = \
   lib1977.c \
   lib1978.c \
   lib1985.c \
+  lib1988.c \
   lib1989.c \
   lib1990.c \
+  lib1991.c \
   lib2023.c \
   lib2082.c \
   lib2095.c \
@@ -317,6 +319,7 @@ TESTS_C = \
   lib2308.c \
   lib2309.c \
   lib2313.c \
+  lib2343.c \
   lib2380.c \
   lib2397.c \
   lib2402.c \
@@ -353,8 +356,10 @@ TESTS_C = \
   lib3231.c \
   lib3233.c \
   lib3234.c \
+  lib3235.c \
   lib3595.c \
   lib3596.c \
   lib3598.c \
+  lib3709.c \
   lib5000.c \
   lib5004.c

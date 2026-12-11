@@ -466,8 +466,11 @@ static CURLcode socket_open(struct Curl_easy *data,
     }
 #endif
     *sockfd = CURL_SOCKET(addr->family, addr->socktype, addr->protocol);
-    if((*sockfd == CURL_SOCKET_BAD) && (SOCKERRNO == SOCKENOMEM))
-      return CURLE_OUT_OF_MEMORY;
+    if(*sockfd == CURL_SOCKET_BAD) {
+      data->state.os_errno = SOCKERRNO;
+      if(data->state.os_errno == SOCKENOMEM)
+        return CURLE_OUT_OF_MEMORY;
+    }
   }
 
   if(*sockfd == CURL_SOCKET_BAD) {
@@ -597,6 +600,8 @@ int Curl_socket_close(struct Curl_easy *data, struct connectdata *conn,
  *                   or NULL if the caller is not interested.
  *
  * Returns CURLE_OK on success.
+ *
+ * @unittest 1663
  */
 CURLcode Curl_parse_interface(const char *input,
                               char **dev, char **iface, char **host)
@@ -834,7 +839,7 @@ static CURLcode bindlocal(struct Curl_easy *data, struct connectdata *conn,
         if(scope_ptr)
           *(scope_ptr++) = '\0';
 #endif
-        if(curlx_inet_pton(AF_INET6, myhost, &si6->sin6_addr) > 0) {
+        if(curlx_inet_pton(PTON_V6, myhost, &si6->sin6_addr)) {
           si6->sin6_family = AF_INET6;
           si6->sin6_port = htons(port);
 #ifdef HAVE_SOCKADDR_IN6_SIN6_SCOPE_ID
@@ -858,8 +863,7 @@ static CURLcode bindlocal(struct Curl_easy *data, struct connectdata *conn,
       else
 #endif
       /* IPv4 address */
-      if((af == AF_INET) &&
-         (curlx_inet_pton(AF_INET, myhost, &si4->sin_addr) > 0)) {
+      if((af == AF_INET) && curlx_inet_pton(PTON_V4, myhost, &si4->sin_addr)) {
         si4->sin_family = AF_INET;
         si4->sin_port = htons(port);
         sizeof_sa = sizeof(struct sockaddr_in);

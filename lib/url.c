@@ -144,6 +144,7 @@ static curl_prot_t get_protocol_family(const struct Curl_scheme *s)
   return s->family;
 }
 
+/* @unittest 1620 */
 void Curl_freeset(struct Curl_easy *data)
 {
   /* Free all dynamic strings stored in the data->set substructure. */
@@ -156,7 +157,7 @@ void Curl_freeset(struct Curl_easy *data)
   CURL_EASY_STR_CLEAR0(data, STRING_PROXYPASSWORD);
   CURL_EASY_STR_CLEAR0(data, STRING_KEY_PASSWD_PROXY);
 #endif
-  Curl_u8_strset_clear(&data->set.strings);
+  Curl_u8_strset_clear(&data->set.a.strings);
   curlx_safefree(data->set.a.str_copypostfields);
 
   for(j = (enum dupblob)0; j < BLOB_LAST; j++) {
@@ -165,6 +166,10 @@ void Curl_freeset(struct Curl_easy *data)
 
   Curl_frzn_strs_safefree(&data->set.a.resolve);
   Curl_frzn_strs_safefree(&data->set.a.connect_to);
+  Curl_frzn_strs_safefree(&data->set.a.headers);
+#ifndef CURL_DISABLE_PROXY
+  Curl_frzn_strs_safefree(&data->set.a.proxyheaders);
+#endif
 #ifndef CURL_DISABLE_HSTS
   Curl_frzn_strs_safefree(&data->set.a.hsts_files);
 #endif
@@ -213,6 +218,7 @@ static void up_free(struct Curl_easy *data)
  * cleanup and free all resources associated with this Curl_easy.
  *
  * We ignore SIGPIPE when this is called from curl_easy_cleanup.
+ * @unittest 1620
  */
 CURLcode Curl_close(struct Curl_easy **datap)
 {
@@ -338,7 +344,7 @@ void Curl_init_userdefined(struct Curl_easy *data)
   set->in_set = stdin;  /* default input from stdin */
   set->err = stderr;  /* default stderr to stderr */
 
-  Curl_u8_strset_init(&data->set.strings);
+  Curl_u8_strset_init(&set->a.strings);
 
 #if defined(__clang__) && __clang_major__ >= 16
 #pragma clang diagnostic push
@@ -470,6 +476,8 @@ static void easy_meta_freeentry(void *p)
  * @param curl is a pointer to a Curl_easy pointer that gets set by this
  * function.
  * @return CURLcode
+ *
+ * @unittest 1620
  */
 CURLcode Curl_open(struct Curl_easy **curl)
 {
@@ -496,7 +504,7 @@ CURLcode Curl_open(struct Curl_easy **curl)
   Curl_hash_init(&data->meta_hash, 23, CURL_HASH_TYPE_BYTES,
                  easy_meta_freeentry);
   DEBUGASSERT(STRING_LAST <= UINT8_MAX);
-  Curl_u8_strset_init(&data->set.strings);
+  Curl_u8_strset_init(&data->set.a.strings);
   curlx_dyn_init(&data->state.headerb, CURL_MAX_HTTP_HEADER);
   Curl_bufref_init(&data->state.url);
   Curl_bufref_init(&data->state.referer);
@@ -512,6 +520,9 @@ CURLcode Curl_open(struct Curl_easy **curl)
   return CURLE_OK;
 }
 
+/* @unittest 1693
+   @unittest 2642
+*/
 void Curl_conn_free(struct Curl_easy *data, struct connectdata *conn)
 {
   DEBUGASSERT(conn);
@@ -1572,6 +1583,8 @@ static CURLcode setup_connection_internals(struct Curl_easy *data,
  *                     completion.
  *
  * Returns CURLE_OK on success.
+ *
+ * @unittest 1620
  */
 CURLcode Curl_parse_login_details(const char *login, const size_t len,
                                   char **userp, char **passwdp,
@@ -2409,6 +2422,7 @@ out:
   return result;
 }
 
+/* @unittest 1620 */
 CURLcode Curl_connect(struct Curl_easy *data, bool *pconnected)
 {
   CURLcode result;
@@ -2481,6 +2495,7 @@ out:
  * the transfer.
  *
  * Allow this function to get called with 'conn' set to NULL.
+ * @unittest 1620
  */
 
 CURLcode Curl_init_transfer(struct Curl_easy *data, struct connectdata *conn)

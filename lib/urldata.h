@@ -843,12 +843,19 @@ struct UserDefined {
   curl_off_t max_recv_speed; /* high speed limit in bytes/second for
                                 download */
   curl_off_t set_resume_from;  /* continue [ftp] transfer from here */
-  struct curl_slist *headers; /* linked list of extra headers */
   struct curl_httppost *httppost;  /* linked list of old POST data */
+
+  /* User supplied data that is allocated for this easy alone.
+   * On curl_easy_duphandle() these must be duplicated as well. */
   struct {
+    struct u8_strset strings; /* strings set via CURLOPT_* */
     struct Curl_frzn_strs *resolve; /* names to add/remove from DNS cache */
     struct Curl_frzn_strs *connect_to; /* host:port mappings to override
                                           hostname and port to connect to */
+    struct Curl_frzn_strs *headers; /* list of extra headers */
+#ifndef CURL_DISABLE_PROXY
+    struct Curl_frzn_strs *proxyheaders; /* list of extra CONNECT headers */
+#endif
 #ifndef CURL_DISABLE_HSTS
     struct Curl_frzn_strs *hsts_files; /* list of HSTS files set by
                                           curl_easy_setopt(HSTS) calls */
@@ -879,7 +886,6 @@ struct UserDefined {
   void *ssl_fsslctxp;        /* parameter for callback */
 #ifndef CURL_DISABLE_PROXY
   struct ssl_easy_config proxy_ssl;  /* user defined SSL stuff for proxy */
-  struct curl_slist *proxyheaders; /* linked list of extra CONNECT headers */
   uint16_t proxyport;       /* If non-zero, use this port number by
                                default. If the proxy string features a
                                ":[port]" that one will override this. */
@@ -905,7 +911,6 @@ struct UserDefined {
   uint32_t ssh_auth_types;   /* allowed SSH auth types */
   uint32_t new_directory_perms; /* when creating remote dirs */
 #endif
-  struct u8_strset strings;
   uint32_t new_file_perms;      /* when creating remote files */
 #ifdef USE_IPV6
   uint32_t scope_id;  /* Scope id for IPv6 */
@@ -1203,15 +1208,15 @@ struct Curl_easy {
 };
 
 #define CURL_EASY_STR(d, id) \
-  Curl_u8_strset_get(&(d)->set.strings, (uint8_t)(id))
+  Curl_u8_strset_get(&(d)->set.a.strings, (uint8_t)(id))
 #define CURL_EASY_STR_SET(d, id, s, slen) \
-  Curl_u8_strset_setx(&(d)->set.strings, (uint8_t)(id), s, slen)
+  Curl_u8_strset_setx(&(d)->set.a.strings, (uint8_t)(id), s, slen)
 #define CURL_EASY_STR_SETN(d, id, s) \
-  Curl_u8_strset_setn(&(d)->set.strings, (uint8_t)(id), s)
+  Curl_u8_strset_setn(&(d)->set.a.strings, (uint8_t)(id), s)
 #define CURL_EASY_STR_CLEAR(d, id) \
-  Curl_u8_strset_unset(&(d)->set.strings, (uint8_t)(id))
+  Curl_u8_strset_unset(&(d)->set.a.strings, (uint8_t)(id))
 #define CURL_EASY_STR_CLEAR0(d, id) \
-  Curl_u8_strset_unset0(&(d)->set.strings, (uint8_t)(id))
+  Curl_u8_strset_unset0(&(d)->set.a.strings, (uint8_t)(id))
 
 #define LIBCURL_NAME "libcurl"
 

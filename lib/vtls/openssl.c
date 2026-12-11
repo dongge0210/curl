@@ -1441,7 +1441,7 @@ static CURLcode client_cert(struct Curl_easy *data,
      (file_type == SSL_FILETYPE_PROVIDER)) {
     SSL *ssl;
     X509 *x509;
-    bool pcks12_done = FALSE;
+    bool pkcs12_done = FALSE;
     int cert_use_result;
 
     if(key_passwd) {
@@ -1502,7 +1502,7 @@ static CURLcode client_cert(struct Curl_easy *data,
     case SSL_FILETYPE_PKCS12:
       if(!pkcs12load(data, ctx, cert_blob, cert_file, key_passwd))
         return CURLE_SSL_CERTPROBLEM;
-      pcks12_done = TRUE;
+      pkcs12_done = TRUE;
       break;
 
     default:
@@ -1541,7 +1541,7 @@ static CURLcode client_cert(struct Curl_easy *data,
       break;
 
     case SSL_FILETYPE_PKCS12:
-      if(!pcks12_done) {
+      if(!pkcs12_done) {
         failf(data, "file type P12 for private key not supported");
         return CURLE_SSL_CERTPROBLEM;
       }
@@ -2069,14 +2069,14 @@ static CURLcode ossl_verifyhost(struct Curl_easy *data,
   (void)conn;
   switch(peer->type) {
   case CURL_SSL_PEER_IPV4:
-    if(!curlx_inet_pton(AF_INET, peer->origin->hostname, &addr))
+    if(!curlx_inet_pton(PTON_V4, peer->origin->hostname, &addr))
       return CURLE_PEER_FAILED_VERIFICATION;
     target = GEN_IPADD;
     addrlen = sizeof(struct in_addr);
     break;
 #ifdef USE_IPV6
   case CURL_SSL_PEER_IPV6:
-    if(!curlx_inet_pton(AF_INET6, peer->origin->hostname, &addr))
+    if(!curlx_inet_pton(PTON_V6, peer->origin->hostname, &addr))
       return CURLE_PEER_FAILED_VERIFICATION;
     target = GEN_IPADD;
     addrlen = sizeof(struct in6_addr);
@@ -2875,40 +2875,31 @@ static CURLcode ossl_win_load_store(struct Curl_easy *data,
         continue;
 
       {
-        /* Blocklisted roots and intermediates.
+        /* Skip import of eMudhra roots and intermediates.
+         *
          * https://emudhra.we-have-a-problem.com/
          *
-         * Microsoft blocked the bad eMudhra intermediate certificates in
-         * supported versions of Windows that receive updates, but may still
-         * trust the issuer root certificates which other vendors have removed.
+         * https://github.com/TrustedRootProgram/Program-Requirements/blob/main/Announcements.md#november-10-2026
+         *
+         * Microsoft has blocked or removed eMudhra certificates in supported
+         * versions of Windows that receive trust list updates, but they may be
+         * present on systems without those updates.
          *
          * Regardless we skip importing these certificates. OpenSSL does not
          * check Microsoft's blocklist and assuming the user did not provide a
          * CRL file it would otherwise be possible for verification to succeed.
          */
-        static const char * const blocklist[] = {
-          "emSign Root TLS CA - G3",
-          "emSign Root CS CA - G3",
-          "AAA Certificate Services",
-          "emSign ECC Root CA - G3",
-          "EM DV TLS CA - G3B",
-          "EM OV TLS CA - G3B",
-          "EM EV TLS CA - G3B",
-          "EM DV TLS CA - G3C",
-          "EM OV TLS CA - G3C",
-          "EM EV TLS CA - G3C",
-          "EM OV CS CA - G3B",
-          "EM OV CS CA - G3C",
-          NULL
-        };
         char cert_name[256];
         if(CertGetNameStringA(pContext, CERT_NAME_ATTR_TYPE, 0,
                               CURL_UNCONST(szOID_COMMON_NAME),
                               cert_name, sizeof(cert_name)) > 1) {
-          const char * const *b;
-          for(b = blocklist; *b && strcmp(cert_name, *b); ++b)
-            ;
-          if(*b)
+          /* Skip old Sectigo root (AAA Certificate Services), eMudhra roots
+             (emSign prefix) and eMudhra intermediates (EM DV/EV/OV prefix) */
+          if(!strcmp(cert_name, "AAA Certificate Services") ||
+             !strncmp(cert_name, "emSign ", 7) ||
+             !strncmp(cert_name, "EM DV ", 6) ||
+             !strncmp(cert_name, "EM EV ", 6) ||
+             !strncmp(cert_name, "EM OV ", 6))
             continue;
         }
       }
@@ -4869,6 +4860,25 @@ CURLcode Curl_ossl_check_peer_cert(struct Curl_cfilter *cf,
       infof(data, "SSL certificate verified via Apple SecTrust.");
       ssl_config->certverifyresult = X509_V_OK;
       verified = TRUE;
+      /* If we have a TLSv1.2 or earlier session, it was delivered by
+       * OpenSSL before the SecTrust verification and carries the wrong
+       * verify properties.
+       * Add it again, replacing it with the correct values. */
+      if(!octx->reused_session && (SSL_version(octx->ssl) < TLS1_3_VERSION)) {
+        SSL_SESSION *session = SSL_get1_session(octx->ssl);
+        if(session) {
+          struct ssl_connect_data *connssl = cf->ctx;
+          struct Curl_ssl_session *our_session = NULL;
+          Curl_ossl_add_session(cf, data, octx, peer->scache_key,
+                                session, connssl->negotiated.alpn,
+                                NULL, 0, &our_session);
+          if(our_session) { /* remember current TLS session */
+            Curl_ssl_session_destroy(connssl->session);
+            connssl->session = our_session;
+          }
+          SSL_SESSION_free(session);
+        }
+      }
     }
   }
 #endif

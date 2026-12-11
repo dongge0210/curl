@@ -1298,7 +1298,10 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
      *
      * Set this option to NULL to restore the previous behavior.
      */
-    s->proxyheaders = slist;
+    Curl_frzn_strs_safefree(&s->a.proxyheaders);
+    s->a.proxyheaders = Curl_frzn_strs_from_slist(slist);
+    if(slist && !s->a.proxyheaders)
+      result = CURLE_OUT_OF_MEMORY;
     break;
 #endif
 #ifndef CURL_DISABLE_HTTP
@@ -1357,10 +1360,11 @@ static CURLcode setopt_slist(struct Curl_easy *data, CURLoption option,
     break;
 #if !defined(CURL_DISABLE_HTTP) || !defined(CURL_DISABLE_MIME)
   case CURLOPT_HTTPHEADER:
-    /*
-     * Set a list with HTTP headers to use (or replace internals with)
-     */
-    s->headers = slist;
+    /* Set a list with HTTP headers to use (or replace internals with) */
+    Curl_frzn_strs_safefree(&s->a.headers);
+    s->a.headers = Curl_frzn_strs_from_slist(slist);
+    if(slist && !s->a.headers)
+      result = CURLE_OUT_OF_MEMORY;
 #ifndef CURL_DISABLE_MIME
     if(data->set.a.mimepostp)
       curl_mime_headers(data->set.a.mimepostp, NULL, 0);
@@ -1600,6 +1604,7 @@ static CURLcode cookiefile(struct Curl_easy *data, const char *ptr)
     }
     /* disable the cookie engine */
     data->cookies = NULL;
+    data->state.cookie_engine = FALSE;
   }
   return CURLE_OK;
 }
@@ -1640,13 +1645,15 @@ static CURLcode setopt_cptr_proxy(struct Curl_easy *data, CURLoption option,
       if(u) {
         result = Curl_urldecode(u, 0, &str, NULL, REJECT_ZERO);
         if(!result)
-          result = Curl_u8_strset_setn(&s->strings, STRING_PROXYUSERNAME, str);
+          result = Curl_u8_strset_setn(&s->a.strings,
+                                       STRING_PROXYUSERNAME, str);
       }
       if(!result && p) {
         str = NULL;
         result = Curl_urldecode(p, 0, &str, NULL, REJECT_ZERO);
         if(!result)
-          result = Curl_u8_strset_setn(&s->strings, STRING_PROXYPASSWORD, str);
+          result = Curl_u8_strset_setn(&s->a.strings,
+                                       STRING_PROXYPASSWORD, str);
       }
     }
     curlx_free(u);

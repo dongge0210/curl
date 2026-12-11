@@ -786,12 +786,12 @@ static CURLproxycode socks5_req1_init(struct socks_ctx *sx,
     desttype = 4;
     destination = ipbuf;
     destlen = 16;
-    if(curlx_inet_pton(AF_INET6, sx->dest->hostname, ipbuf) != 1)
+    if(!curlx_inet_pton(PTON_V6, sx->dest->hostname, ipbuf))
       return CURLPX_BAD_ADDRESS_TYPE;
   }
   else
 #endif
-  if(curlx_inet_pton(AF_INET, sx->dest->hostname, ipbuf) == 1) {
+  if(curlx_inet_pton(PTON_V4, sx->dest->hostname, ipbuf)) {
     desttype = 1;
     destination = ipbuf;
     destlen = 4;
@@ -1158,6 +1158,7 @@ process_state:
   case SOCKS5_ST_RESP1_RECV: {
     int sx_code;
     presult = socks5_recv_resp1(sx, cf, data, &sx_code, &done);
+#ifdef USE_IPV6
     if((presult == CURLPX_REPLY_ADDRESS_TYPE_NOT_SUPPORTED) &&
        sx->resolve_local && !sx->socks5_addr_retried &&
        !Curl_is_ipaddr(sx->dest->hostname) &&
@@ -1178,6 +1179,7 @@ process_state:
         return presult;
       }
     }
+#endif
     if(presult) {
       failf(data, "cannot complete SOCKS5 connection to %s. (%d)",
             sx->dest->hostname, sx_code);
@@ -1406,7 +1408,11 @@ CURLcode Curl_cf_socks_proxy_insert_after(struct Curl_cfilter *cf_at,
     break;
   case CURLPROXY_SOCKS4:
     resolve_local = TRUE;
-    dns_queries = (uint8_t)(dns_queries & ~CURL_DNSQ_AAAA);
+    /* SOCKS4 can only use IPv4 addresses, no matter what IP version the
+     * transfer asks for. With IPRESOLVE_V6 the query mask would only
+     * contain AAAA, which we cannot use, leaving us without any address
+     * to send to the proxy. Always resolve A records. */
+    dns_queries = CURL_DNSQ_A;
     break;
   case CURLPROXY_SOCKS4A:
     break;

@@ -45,20 +45,6 @@
 /* number of seconds in 400 days */
 #define COOKIES_MAXAGE (400 * 24 * 3600)
 
-/* struct to hold information about a single cookie while parsing */
-struct tempcookie {
-  struct Curl_str name;
-  struct Curl_str value;
-  struct Curl_str domain;
-  struct Curl_str path;
-  curl_off_t expires;
-  BIT(tailmatch);
-  BIT(secure);
-  BIT(httponly);
-  BIT(prefix_secure);
-  BIT(prefix_host);
-};
-
 /* Make sure cookies never expire further away in time than 400 days into the
    future. (from RFC6265bis draft-19)
 
@@ -245,8 +231,8 @@ static void sanitize_cookie_path(struct Curl_str *dest,
     /* Let cookie-path be the default-path. */
     curlx_str_assign(dest, "/", 1);
   else {
-    /* remove trailing slash when path is non-empty */
-    if(len > 1 && cookie_path[len - 1] == '/')
+    /* remove all trailing slashes when path is non-empty */
+    while(len > 1 && cookie_path[len - 1] == '/')
       len--;
 
     curlx_str_assign(dest, cookie_path, len);
@@ -471,7 +457,7 @@ static bool parse_domain(struct Curl_easy *data, struct tempcookie *co,
   }
 #endif
 
-  is_ip = Curl_host_is_ipnum(domain ? domain : curlx_str(val));
+  is_ip = Curl_is_ipaddr(domain ? domain : curlx_str(val));
 
   if(!domain ||
      (is_ip &&
@@ -489,8 +475,8 @@ static bool parse_domain(struct Curl_easy *data, struct tempcookie *co,
      * We did not get a tailmatch and then the attempted set domain is
      * not a domain to which the current host belongs. Mark as bad.
      */
-    infof(data, "skipped cookie with bad tailmatch domain: %s",
-          curlx_str(val));
+    infof(data, "skipped cookie with bad tailmatch domain: %.*s",
+          (int)curlx_strlen(val), curlx_str(val));
     return FALSE;
   }
   return TRUE;
@@ -499,32 +485,46 @@ static bool parse_domain(struct Curl_easy *data, struct tempcookie *co,
 static void parse_maxage(struct tempcookie *co, struct Curl_str *val,
                          time_t *nowp)
 {
+  curl_off_t age;
   int rc;
-  const char *maxage = curlx_str(val);
-  if(*maxage == '\"')
+  const char *start = curlx_str(val);
+  const char *maxage = start;
+  bool negative;
+  bool quote = FALSE;
+  if(*maxage == '\"') {
     maxage++;
-  rc = curlx_str_number(&maxage, &co->expires, CURL_OFF_T_MAX);
+    quote = TRUE;
+  }
+  /* RFC 6265bis allows a negative value for unexplicable reasons */
+  negative = !curlx_str_single(&maxage, '-');
+  rc = curlx_str_number(&maxage, &age, CURL_OFF_T_MAX);
+  if(rc == STRE_OVERFLOW) {
+    /* On overflow the number parser leaves maxage at the first digit. */
+    while(ISDIGIT(*maxage))
+      maxage++;
+    age = CURL_OFF_T_MAX;
+  }
+  else if(rc)
+    return;
+  /* Reject malformed values before changing the cookie's expiry. */
+  if(quote && curlx_str_single(&maxage, '\"'))
+    return;
+  if((size_t)(maxage - start) != curlx_strlen(val))
+    return;
+  if(negative && (rc == STRE_OVERFLOW)) {
+    /* Keep the established Expires precedence for negative overflow. */
+    co->expires = 1;
+    return;
+  }
   if(!*nowp)
     *nowp = time(NULL);
-  switch(rc) {
-  case STRE_OVERFLOW:
-    /* overflow, used max value */
+  if(negative || !age)
+    co->expires = 1; /* expire now */
+  else if(CURL_OFF_T_MAX - *nowp < age)
     co->expires = CURL_OFF_T_MAX;
-    break;
-  default:
-    /* negative or otherwise bad, expire */
-    co->expires = 1;
-    break;
-  case STRE_OK:
-    if(!co->expires)
-      co->expires = 1; /* expire now */
-    else if(CURL_OFF_T_MAX - *nowp < co->expires)
-      /* would overflow */
-      co->expires = CURL_OFF_T_MAX;
-    else
-      co->expires += *nowp;
-    break;
-  }
+  else
+    co->expires = age + *nowp;
+  co->maxage = TRUE;
   cap_expires(*nowp, co);
 }
 
@@ -532,12 +532,12 @@ static void parse_expires(struct tempcookie *co, struct Curl_str *val,
                           time_t *nowp)
 {
   /*
-   * Let max-age have priority.
+   * Let max-age have priority. Otherwise the last expires wins.
    *
-   * If the date cannot get parsed for whatever reason, the cookie
-   * will be treated as a session cookie
+   * If the date cannot get parsed for whatever reason, the attribute is
+   * ignored. Without any valid date, the cookie is a session cookie.
    */
-  if(!co->expires && (curlx_strlen(val) < MAX_DATE_LENGTH)) {
+  if(!co->maxage && (curlx_strlen(val) < MAX_DATE_LENGTH)) {
     char dbuf[MAX_DATE_LENGTH + 1];
     time_t date = 0;
     memcpy(dbuf, curlx_str(val), curlx_strlen(val));
@@ -547,24 +547,44 @@ static void parse_expires(struct tempcookie *co, struct Curl_str *val,
         date++;
       co->expires = (curl_off_t)date;
     }
-    else
-      co->expires = 0;
     if(!*nowp)
       *nowp = time(NULL);
     cap_expires(*nowp, co);
   }
 }
 
-/* this function returns errors on OOM etc, not for cookie format problems */
-static CURLcode
-parse_cookie_header(struct Curl_easy *data,
-                    struct tempcookie *co,
-                    bool *okay, /* if the cookie was fine */
-                    const char *ptr, /* the header */
-                    const char *domain, /* default domain */
-                    /* full path used when this cookie is set */
-                    const char *path,
-                    bool secure_origin)
+/* the string might be within double quotes */
+static bool starts_with_slash(struct Curl_str *val)
+{
+  const char *p = curlx_str(val);
+  size_t n = curlx_strlen(val);
+  if((n > 1) && (*p == '\"')) {
+    p++;
+    n--;
+  }
+  return *p == '/';
+}
+
+/*
+ * this function returns errors on OOM etc, not for cookie format problems
+ * @unittest 3308
+ */
+UNITTEST CURLcode parse_cookie_header(struct Curl_easy *data,
+                                      struct tempcookie *co,
+                                      bool *okay, /* if the cookie was fine */
+                                      const char *ptr, /* the header */
+                                      const char *domain, /* default domain */
+                                      /* full path used when cookie is set */
+                                      const char *path,
+                                      bool secure_origin);
+UNITTEST CURLcode parse_cookie_header(struct Curl_easy *data,
+                                      struct tempcookie *co,
+                                      bool *okay, /* if the cookie was fine */
+                                      const char *ptr, /* the header */
+                                      const char *domain, /* default domain */
+                                      /* full path used when cookie is set */
+                                      const char *path,
+                                      bool secure_origin)
 {
   /* This line was read off an HTTP-header */
   time_t now = 0;
@@ -650,8 +670,10 @@ parse_cookie_header(struct Curl_easy *data,
       const char *nstr = curlx_str(&name);
       switch(nlen) {
       case 4: /* path */
-        if(sep && curl_strnequal(nstr, "path", 4))
+        if(sep && curl_strnequal(nstr, "path", 4) && starts_with_slash(&val))
           cookie[COOKIE_PATH] = val;
+        /* ignore invalid path attributes; storecookie() computes the
+           default path. */
         break;
       case 6: /* secure, domain */
         if(curl_strnequal(nstr, "secure", 6)) {
@@ -834,7 +856,7 @@ static bool host_is_ipnum(struct Curl_str *host)
      (len >= MAX_IPADR_LEN))
     return FALSE;
   curl_msnprintf(temp, sizeof(temp), "%.*s", (int)len, hp);
-  return Curl_host_is_ipnum(temp);
+  return Curl_is_ipaddr(temp);
 }
 
 static bool is_public_suffix(struct Curl_easy *data,
