@@ -380,7 +380,6 @@ struct PureInfo {
                       time was unretrievable. */
   curl_off_t request_size; /* the amount of bytes sent in the request(s) */
   curl_off_t numconnects; /* how many new connections libcurl created */
-  char *contenttype; /* the content type of the object */
   char *wouldredirect; /* URL this would have been redirected to if asked to */
   char *effective_url; /* when needed */
   curl_off_t retry_after; /* info from Retry-After: header */
@@ -601,7 +600,9 @@ struct UrlState {
                                CONN_MAX_RETRIES */
   uint8_t httpreq; /* Curl_HttpReq; what kind of HTTP request (if any)
                             is this */
-
+#ifndef CURL_DISABLE_HSTS
+  uint8_t hsts_flags; /* CURLHSTS_* bits for this handle */
+#endif
   BIT(really_alive); /* transfer is really alive in multi, passed INIT */
   BIT(this_is_a_follow); /* this is a followed Location: request */
   BIT(errorbuf); /* Set to TRUE if the error buffer is already filled in.

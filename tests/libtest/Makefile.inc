@@ -237,6 +237,7 @@ TESTS_C = \
   lib1597.c \
   lib1598.c \
   lib1599.c \
+  lib1600.c \
   lib1605.c \
   lib1616.c \
   lib1647.c \
@@ -271,6 +272,7 @@ TESTS_C = \
   lib1923.c \
   lib1924.c \
   lib1925.c \
+  lib1926.c \
   lib1933.c \
   lib1934.c \
   lib1935.c \
@@ -305,6 +307,8 @@ TESTS_C = \
   lib1989.c \
   lib1990.c \
   lib1991.c \
+  lib1992.c \
+  lib1994.c \
   lib2023.c \
   lib2082.c \
   lib2095.c \
@@ -332,6 +336,7 @@ TESTS_C = \
   lib2504.c \
   lib2505.c \
   lib2506.c \
+  lib2579.c \
   lib2700.c \
   lib2786.c \
   lib2805.c \
@@ -361,5 +366,6 @@ TESTS_C = \
   lib3596.c \
   lib3598.c \
   lib3709.c \
+  lib3992.c \
   lib5000.c \
   lib5004.c

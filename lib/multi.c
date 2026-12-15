@@ -52,24 +52,10 @@
 /* initial multi->xfers table size for a full multi */
 #define CURL_XFER_TABLE_SIZE 128
 
-/* CURL_SOCKET_HASH_TABLE_SIZE should be a prime number. Increasing it from 97
-   to 911 takes on a 32-bit machine 4 x 804 = 3211 more bytes. Still, every
-   curl handle takes 6K memory, therefore this 3K are not significant. */
-#ifndef CURL_SOCKET_HASH_TABLE_SIZE
 #define CURL_SOCKET_HASH_TABLE_SIZE 911
-#endif
-
-#ifndef CURL_CONNECTION_HASH_SIZE
 #define CURL_CONNECTION_HASH_SIZE 97
-#endif
-
-#ifndef CURL_DNS_HASH_SIZE
 #define CURL_DNS_HASH_SIZE 71
-#endif
-
-#ifndef CURL_TLS_SESSION_SIZE
 #define CURL_TLS_SESSION_SIZE 25
-#endif
 
 static void move_pending_to_connect(struct Curl_multi *multi,
                                     struct Curl_easy *data);
@@ -222,9 +208,9 @@ static void multi_addmsg(struct Curl_multi *multi, struct Curl_easy *data)
 static void multi_timeouts_init(struct Curl_easy *data);
 
 struct Curl_multi *Curl_multi_handle(uint32_t xfer_table_size,
-                                     size_t ev_hashsize,  /* event hash */
-                                     size_t chashsize, /* connection hash */
-                                     size_t dnssize,   /* dns hash */
+                                     uint16_t ev_hashsize,  /* event hash */
+                                     uint16_t chashsize, /* connection hash */
+                                     uint16_t dnssize,   /* dns hash */
                                      size_t sesssize)  /* TLS session cache */
 {
   struct curltime created;
@@ -2066,8 +2052,12 @@ static CURLMcode multistate_performing(struct Curl_easy *data,
   if(mspeed_check(data) == CURLE_AGAIN)
     return CURLM_OK;
 
+  if(data->req.writer.needs_flush)
+    result = Curl_client_flush(data, FALSE);
+
   /* read/write data if it is ready to do so */
-  result = Curl_sendrecv(data);
+  if(!result)
+    result = Curl_sendrecv(data);
 
   if(data->req.done || (result == CURLE_RECV_ERROR)) {
     /* If CURLE_RECV_ERROR happens early enough, we assume it was a race
@@ -2112,6 +2102,7 @@ static CURLMcode multistate_performing(struct Curl_easy *data,
         retry = TRUE;
         result = CURLE_OK;
         data->req.done = TRUE;
+        Curl_creader_set_rewind(data, TRUE);
       }
     }
     else
@@ -2128,7 +2119,9 @@ static CURLMcode multistate_performing(struct Curl_easy *data,
      * connection.
      */
 
-    if(!(data->conn->scheme->flags & PROTOPT_DUAL) &&
+    if(result == CURLE_OPERATION_TIMEDOUT)
+      connclose(data->conn);
+    else if(!(data->conn->scheme->flags & PROTOPT_DUAL) &&
        result != CURLE_HTTP2_STREAM)
       streamclose(data->conn);
 
@@ -2155,8 +2148,12 @@ static CURLMcode multistate_performing(struct Curl_easy *data,
       }
       else
         follow = FOLLOW_RETRY;
+      /* the upload may have been read after the response was handled */
+      if(Curl_creader_needs_rewind(data))
+        Curl_creader_set_rewind(data, TRUE);
       (void)multi_done(data, CURLE_OK, FALSE);
-      /* multi_done() might return CURLE_GOT_NOTHING */
+      /* multi_done() might return CURLE_GOT_NOTHING and store its message */
+      data->state.errorbuf = FALSE;
       result = multi_follow(data, handler, newurl, follow);
       if(!result) {
         multistate(data, MSTATE_SETUP);
@@ -2339,7 +2336,9 @@ static CURLMcode multistate_ratelimiting(struct Curl_easy *data,
   result = Curl_pgrsCheck(data);
 
   if(result) {
-    if(!(data->conn->scheme->flags & PROTOPT_DUAL) &&
+    if(result == CURLE_OPERATION_TIMEDOUT)
+      connclose(data->conn);
+    else if(!(data->conn->scheme->flags & PROTOPT_DUAL) &&
        result != CURLE_HTTP2_STREAM)
       streamclose(data->conn);
 
